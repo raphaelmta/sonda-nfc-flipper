@@ -1,0 +1,11 @@
+.pio/
+
+# Artefatos de build do ufbt (Flipper)
+flipper/dist/
+flipper/.vscode/
+flipper/.gitignore
+relatorios/
+# Contratos e evidências de aparelhos pessoais ficam apenas nesta máquina
+engagements/
+# Documentos de terceiros ficam só na máquina
+

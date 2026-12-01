@@ -1,0 +1,11 @@
+App(
+    appid="sonda_nfc",
+    name="Sonda NFC",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="sonda_nfc_app",
+    stack_size=8 * 1024,
+    fap_category="NFC",
+    fap_version="0.7.1",
+    fap_description="Sonda NFC com leitura HCE, etiqueta URI e imagem NDEF",
+    sources=["*.c", "lib/sonda/*.c"],
+)
