@@ -61,8 +61,7 @@ Na abertura, `→` escolhe uma etiqueta NDEF MIME `image/png` com uma marca mono
 
 O ensaio passa pelos três estados da tela. Após cada aproximação, registre primeiro o que apareceu sem tocar; então confira a Galeria e procure a marca daquele estado. Nos estados bloqueados, a conferência da biblioteca ocorre **depois de desbloquear**, sem abrir o aviso nem salvar manualmente antes. A sonda distingue imagem aberta sem salvar, vibração sem abertura e foto nova na biblioteca. Uma imagem nova sem toque durante a aproximação é **candidata a validar**, pois o Flipper não lê o armazenamento e a comparação antes/depois depende do operador. Imagem salva após toque ou desbloqueio fica registrada como ação com interação. O arquivo termina em `-ndef-img.jsonl`.
 
-Não há payload de exploração, escrita de etiqueta, instalação de aplicativo nem envio de comando de pagamento nesse modo. O [plano da versão 0.5](../docs/superpowers/plans/2026-12-01-sonda-ndef-controlada.md) descreve as etapas e limites.
-
+Não há payload de exploração, escrita de etiqueta, instalação de aplicativo nem envio de comando de pagamento nesse modo.
 ### Critérios para interpretar os achados
 
 | Observação | O que demonstra | O que falta para concluir uma falha |
@@ -168,8 +167,7 @@ O arquivo `aids.txt` do cartão SD só acrescenta **identificadores** ao catálo
 
 **Para os testes no computador:**
 
-- `podman`, para o contêiner `syh2-pio` (Python 3.12, g++ e PlatformIO), montado por `../tools/pio.sh` na primeira execução; ou
-- `g++` e PlatformIO instalados na máquina, usando `pio` diretamente.
+- `g++` e PlatformIO instalados na máquina (ambiente `native`, sem o Flipper).
 
 **Para o aplicativo:**
 
@@ -197,7 +195,7 @@ O `.fap` compila com `ufbt` e passa no APPCHK (Target 7, API 87.1).
 3. Compilar, a partir da pasta do aplicativo:
 
    ```sh
-   cd sonda-nfc/flipper
+   cd flipper
    ufbt
    ```
 
@@ -477,13 +475,11 @@ Acrescentar um identificador só faz a sonda enviar mais um SELECT. Não muda o 
 
 Rodam a lógica de `flipper/lib/sonda/` sem o Flipper, com PlatformIO (ambiente `native`) e Unity.
 
-A partir da raiz do repositório:
+A partir da raiz do projeto, com PlatformIO instalado:
 
 ```sh
-cd sonda-nfc && ../tools/pio.sh test -e native
+pio test -e native
 ```
-
-O `pio.sh` roda o PlatformIO num contêiner `podman` chamado `syh2-pio`, para máquinas sem `g++`. Na primeira execução ele monta a imagem a partir de `tools/Containerfile`, o que demora e exige rede. Com `g++` e PlatformIO instalados, `pio test -e native` na mesma pasta faz o mesmo.
 
 Resultado em 2026-12-01: **41 casos, 41 passando**. A última linha da saída deve ser:
 
@@ -605,7 +601,7 @@ Aqui não há resultado esperado: é isto que a sonda mede. Selecionar o identif
 3. No Resultado, percorra o Detalhe de cada AID; depois `OK` para salvar.
 4. Copie o relatório do cartão SD.
 
-O que anotar em `testes/sonda.md`:
+O que anotar sobre cada ensaio:
 
 | Item | Por quê |
 |---|---|
@@ -653,7 +649,7 @@ Escreva o que foi observado: estado, AID, código de status, número de repetiç
 
 ### Pendências conhecidas no código
 
-Diferenças entre o aplicativo como está e o desenho (`docs/2026-11-29-sonda-desenho.md`). Nenhuma afrouxa um limite fixo.
+Reduções conscientes em relação ao desenho original. Nenhuma afrouxa um limite fixo.
 
 - **Cobertura de bancada estreita.** A sequência de `sonda_scan.c` foi exercitada contra Android; outros modelos, versões de sistema e carteiras ainda não foram medidos, e falta um alvo de resposta conhecida.
 - **Observáveis de protocolo não chegam ao relatório.** UID, ATQA e SAK são lidos e ficam só na memória; o ATS não é lido.
@@ -710,6 +706,6 @@ sonda-nfc/
         └── texto.{h,c}           saneamento para tela e arquivo
 ```
 
-Documentos de origem, na raiz do repositório: `docs/2026-11-29-sonda-desenho.md` (desenho) e `docs/2026-11-29-sonda-plano.md` (plano por tarefas). Eles descrevem a versão 0.2, anterior ao GPO; o comportamento atual está neste README e no código. Os modos de etiqueta têm planos próprios em `docs/superpowers/plans/`: `2026-12-01-sonda-ndef-controlada.md`, `2026-12-01-sonda-ndef-por-estado.md` e `2026-12-01-sonda-ndef-imagem.md`.
+O comportamento documentado aqui é o do código neste repositório; este README é a referência de projeto.
 
 Licença prevista: MIT.
