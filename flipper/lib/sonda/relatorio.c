@@ -4,6 +4,14 @@
 
 #include "texto.h"
 
+void sonda_medicao_iniciar(SondaMedicaoEstado* m) {
+    if(!m) return;
+    memset(m, 0, sizeof(*m));
+    for(size_t i = 0; i < SONDA_AIDS_MAX; i++)
+        for(size_t rep = 0; rep < SONDA_REPETICOES; rep++)
+            m->r[i][rep].classe = SondaSemResposta;
+}
+
 SondaClasse sonda_resumo(const SondaMedicaoEstado* m, uint8_t indice_aid) {
     if(!m || indice_aid >= SONDA_AIDS_MAX) return SondaSemResposta;
     bool recusou = false;
@@ -205,6 +213,25 @@ size_t sonda_json_sessao(char* dst, size_t max, const char* rotulo, const char* 
     por_texto(&w, versao_app, (size_t)-1);
     por_s(&w, ",\"confirmou\":");
     por_bool(&w, confirmou);
+    return fechar(&w);
+}
+
+size_t sonda_json_observaveis(char* dst, size_t max, SondaEstado e, uint8_t repeticao,
+                              const SondaObservaveis* obs) {
+    const char* estado = nome_estado(e);
+    if(!estado || repeticao >= SONDA_REPETICOES || !obs || !obs->tem ||
+       obs->uid_n == 0 || obs->uid_n > sizeof(obs->uid))
+        return recusar(dst, max);
+    Escritor w = abrir(dst, max);
+    por_inicio(&w, "observaveis", estado);
+    por_s(&w, ",\"rep\":");
+    por_c(&w, (char)('1' + repeticao));
+    por_s(&w, ",\"uid\":");
+    por_hex(&w, obs->uid, obs->uid_n);
+    por_s(&w, ",\"atqa\":");
+    por_hex(&w, obs->atqa, sizeof(obs->atqa));
+    por_s(&w, ",\"sak\":");
+    por_hex(&w, &obs->sak, 1);
     return fechar(&w);
 }
 

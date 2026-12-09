@@ -1,12 +1,32 @@
-# Sonda NFC
+# Sonda NFC para Flipper Zero
 
-Aplicativo para Flipper Zero (firmware Momentum, canal dev) com três modos: lê respostas NFC de um celular e emula etiquetas NDEF controladas de URI ou imagem para observar como o celular as trata.
+Este repositório contém **dois aplicativos independentes** para o Flipper Zero. Ambos são compilados com o SDK do firmware Momentum (canal dev) e aparecem em **Apps → NFC** no aparelho.
 
-No modo **Leitor**, o Flipper seleciona cada AID do catálogo e, após SELECT `9000` de app de pagamento, envia GET PROCESSING OPTIONS (GPO) com o PDOL solicitado. Nos modos **Etiqueta URI** e **Etiqueta imagem**, o Flipper oferece uma mensagem NDEF controlada e registra se foi lida. Não conclui pagamento nem contorna bloqueio de tela.
+| Aplicativo | Código local | Uso principal | Relatórios no cartão SD |
+|---|---|---|---|
+| **Sonda NFC** (`0.9.0`) | [`flipper/`](flipper/) | Identificar protocolos de tags e aparelhos, sondar aplicações ISO 14443-4A e emular etiquetas NDEF de teste | `/ext/apps_data/sonda_nfc/relatorios/` |
+| **Teste Leitor NFC** (`0.2.1`) | [`flipper/uid_tester/`](flipper/uid_tester/) | Ensaiar, em leitor próprio ou autorizado, se há reação ou abertura ao apresentar UIDs sintéticos de 4 bytes | `/ext/apps_data/uid_tester/` |
 
-> **Status:** biblioteca de protocolo em C puro, coberta por 41 testes no computador; aplicativo compila com `ufbt` e roda no Flipper Zero. Veja [Situação do projeto](#11-situação-do-projeto).
+Para compilar e instalar cada aplicativo com o Flipper conectado por USB:
 
-## Sumário
+```sh
+(cd flipper && ufbt launch)
+(cd flipper/uid_tester && ufbt launch)
+```
+
+O `ufbt` precisa usar o SDK compatível com o firmware instalado; veja os [requisitos e instalação da Sonda](#4-requisitos) e o [guia do Teste Leitor NFC](#guia-do-teste-leitor-nfc). Os `.fap` são gerados nas respectivas pastas `dist/` e não fazem parte do código publicado.
+
+**Dados de ensaio ficam locais.** Não publique arquivos `.nfc`, chaves, relatórios, rótulos de aparelhos, capturas ADB nem arquivos opcionais do cartão SD (`aids.txt` e `ndef-uri.txt`). A seção [Publicação segura](#publicação-segura) traz uma conferência antes do `git push`.
+
+## Guia da Sonda NFC
+
+A Sonda NFC tem quatro modos: identifica protocolos NFC de tags e aparelhos, lê respostas de aplicações NFC e emula etiquetas NDEF controladas de URI ou imagem.
+
+No modo **Identificar**, o Flipper usa o scanner de protocolos do firmware e registra as tecnologias A, B, V ou F e os protocolos reconhecidos. No modo **Leitor**, seleciona cada AID do catálogo e, após SELECT `9000` de app de pagamento, envia GET PROCESSING OPTIONS (GPO) com o PDOL solicitado. Nos modos **Etiqueta URI** e **Etiqueta imagem**, oferece uma mensagem NDEF controlada e registra se foi lida. Não conclui pagamento nem contorna bloqueio de tela.
+
+> **Status:** biblioteca de protocolo em C puro, coberta por 46 testes no computador; aplicativo compila com `ufbt` e roda no Flipper Zero. Veja [Situação do projeto](#11-situação-do-projeto).
+
+## Sumário da Sonda NFC
 
 1. [O que é e para que serve](#1-o-que-é-e-para-que-serve)
 2. [O que mede e o que não mede](#2-o-que-mede-e-o-que-não-mede) — inclui [Critérios para interpretar os achados](#critérios-para-interpretar-os-achados)
@@ -34,11 +54,12 @@ O projeto se divide em duas partes:
 
 | Parte | Caminho | O que é | Situação |
 |---|---|---|---|
-| Lógica | `flipper/lib/sonda/` | C puro, sem cabeçalhos do Flipper e sem `malloc`; buffers de tamanho fixo | Pronta e testada no computador (41 testes) |
-| Aplicativo | `flipper/sonda_nfc.c`, `flipper/sonda_scan.c`, `flipper/sonda_ndef.c` | Telas, leitor e etiqueta ISO 14443-4A; relatório no cartão SD | Modos compilados; leitor, etiqueta URI e etiqueta imagem exercitados em bancada |
+| Lógica | `flipper/lib/sonda/` | C puro, sem cabeçalhos do Flipper e sem `malloc`; buffers de tamanho fixo | Pronta e testada no computador (46 testes) |
+| Aplicativo | `flipper/sonda_nfc.c`, `flipper/sonda_ident.c`, `flipper/sonda_scan.c`, `flipper/sonda_ndef.c` | Telas, identificação, leitor e etiqueta ISO 14443-4A; relatório no cartão SD | Quatro modos compilados; leitor e etiquetas exercitados em bancada |
 
 ## 2. O que mede e o que não mede
 
+- **Identifica protocolos detectados pelo firmware:** tecnologias A, B, V e F, incluindo ISO 14443, ISO 15693, FeliCa e tipos de tag reconhecidos pelo scanner. Um aparelho pode não anunciar nenhum serviço no estado testado; ausência de detecção não prova ausência de NFC.
 - **Mede exposição:** se cada aplicação do catálogo responde à seleção, e com que código de status, em cada estado do aparelho.
 - **Registra metadados do SELECT.** Do PPSE lê a lista de aplicações anunciadas; do SELECT de cada app, o rótulo do FCI (tag `50`) e o nome preferido (`9F12`). Também envia GPO para aplicativos de pagamento elegíveis e registra status, AIP, contagem AFL e quantos itens do PDOL foram preenchidos com zero. O corpo bruto do GPO não vai ao relatório.
 - **No modo Leitor, não mede se dá para pagar, abrir ou autenticar.** Responder à seleção com a tela bloqueada não significa que um pagamento sai sem autenticação. A autorização acontece depois, no aplicativo, com biometria ou senha, e a sonda não chega a essa etapa. No modo NDEF, a abertura de URI é uma observação declarada pelo operador.
@@ -96,12 +117,13 @@ No lugar de um veredito, cada aplicação recebe um nível de atenção, derivad
 
 Na ativação do alvo, antes de qualquer SELECT, o aplicativo lê o que o firmware já expõe: **UID, ATQA e SAK** (`sonda_ler_observaveis`, em `sonda_scan.c`). São dado bruto da pilha NFC, úteis para diferenciar ensaios; nunca são tratados como "modelo do aparelho", e o UID de um celular não o identifica.
 
-Situação no código hoje: os três valores ficam **só na memória do aplicativo**. Ainda não são mostrados na tela nem gravados no relatório, e o ATS (bytes históricos), previsto no desenho, não é lido. Ver [pendências](#pendências-conhecidas-no-código).
+No modo Leitor, os três valores são gravados no relatório por estado e repetição, junto às medições daquela tentativa. O UID de celulares pode mudar entre ativações; a divergência não identifica outro aparelho. Os valores ainda não são mostrados na tela, e o ATS (bytes históricos) não é lido. Ver [pendências](#pendências-conhecidas-no-código).
 
 ### Não objetivos
 
 - Qualquer tentativa de forçar, simular ou concluir pagamento, abertura ou autenticação.
 - Contornar bloqueio de tela ou autenticação.
+- Adivinhar chaves ou senhas de tags.
 - Afirmar que um aparelho é "vulnerável" ou "seguro".
 - Enumeração cega de AIDs ou ataque de força a identificadores.
 - Testar iPhone como alvo de Pix (não há Pix por aproximação no iOS). Um iPhone pode ser sondado quanto ao catálogo como qualquer outro alvo.
@@ -111,7 +133,7 @@ Situação no código hoje: os três valores ficam **só na memória do aplicati
 
 Estes limites fazem parte do desenho e não são opções de configuração. Não há tela, arquivo ou ajuste que os afrouxe.
 
-1. **Comandos limitados.** A sonda transmite `00 A4 04 00 Lc <AID> 00` para cada item do catálogo. Após SELECT `9000` de um app de pagamento, transmite uma vez `80 A8 00 00 Lc 83 len <PDOL> 00` (GPO). Não envia UPDATE BINARY, READ BINARY, READ RECORD, GET DATA nem GENERATE AC. O GPO é etapa ativa do fluxo EMV e pode mudar o estado do aplicativo no alvo.
+1. **Comandos limitados no modo Leitor.** A sonda transmite `00 A4 04 00 Lc <AID> 00` para cada item do catálogo. Após SELECT `9000` de um app de pagamento, transmite uma vez `80 A8 00 00 Lc 83 len <PDOL> 00` (GPO). Não envia UPDATE BINARY, READ BINARY, READ RECORD, GET DATA nem GENERATE AC. O GPO é etapa ativa do fluxo EMV e pode mudar o estado do aplicativo no alvo. O modo Identificar usa `NfcScanner` do firmware para descobrir protocolos; ele não envia APDUs definidos por este aplicativo nem tenta credenciais.
 2. **Aparelho próprio ou autorizado.** Antes de cada sessão o operador confirma na tela, segurando OK por 2 segundos, que o aparelho é dele ou que tem permissão para testá-lo, e digita um rótulo. A confirmação e o rótulo vão para o relatório. O aplicativo não tem como verificar a posse; a confirmação registra a responsabilidade de quem opera e não substitui a autorização do dono do aparelho.
 3. **Um alvo por vez, a centímetros.** O leitor só é ligado na tela de medição e é parado em todo caminho de saída dela: fim da medição, Back e encerramento do aplicativo. O LED verde fica aceso enquanto a medição está em curso.
 4. **Sem corpo bruto de respostas.** O relatório guarda identificadores, rótulos, códigos de status, níveis e, do GPO, apenas AIP e contagem de entradas AFL. Não grava PAN, Track 2, validade ou corpo bruto de APDU.
@@ -209,7 +231,7 @@ O `.fap` compila com `ufbt` e passa no APPCHK (Target 7, API 87.1).
 
    Instala em `/ext/apps/NFC/sonda_nfc.fap` e abre o aplicativo. Depois disso ele fica no menu do Flipper em Apps → NFC → Sonda NFC.
 
-Identificação no `application.fam`: `appid="sonda_nfc"`, nome "Sonda NFC", categoria "NFC", aplicativo externo, versão 0.7.1, pilha de 8 KB; as fontes são `*.c` e `lib/sonda/*.c`. Não há ícone próprio.
+Identificação no `application.fam`: `appid="sonda_nfc"`, nome "Sonda NFC", categoria "NFC", aplicativo externo, versão 0.9.0, pilha de 8 KB; o manifesto inclui `sonda_nfc.png` e as fontes da sonda.
 
 O SDK precisa ser o do mesmo firmware instalado no Flipper. Um `.fap` compilado para outra versão de API pode ser recusado pelo aparelho; depois de atualizar o firmware, repita os passos 2 a 4.
 
@@ -220,9 +242,9 @@ Abra o app e encoste o aparelho quando a tela pedir. O Flipper conduz. **Back vo
 
 ### Telas, na ordem
 
-1. **Abertura.** `OK` entra no modo Leitor; baixo (`v`) entra no modo Etiqueta URI; direita (`→`) entra no modo Etiqueta imagem. `^` (cima) abre a **Ajuda**. Os três modos passam pela confirmação de autorização.
+1. **Abertura.** Esquerda (`←`) entra no modo Identificar; `OK` entra no modo Leitor; baixo (`v`) entra no modo Etiqueta URI; direita (`→`) entra no modo Etiqueta imagem. `^` (cima) abre a **Ajuda**. Os quatro modos passam pela confirmação de autorização.
 2. **Consentimento.** "Este aparelho é meu ou tenho permissão para testá-lo. Segure OK 2s." Uma barra enche enquanto OK está pressionado. Só avança com OK segurado por 2 segundos; soltar antes zera a barra. Sem isso a sessão não começa.
-3. **Rótulo.** Teclado do Flipper, com o cabeçalho "Aparelho: modelo + versão". Até 31 caracteres; se ficar vazio, vale `aparelho`. Não use nome de pessoa, número de telefone nem número de série: o rótulo vai para o relatório e para o nome do arquivo.
+3. **Rótulo.** Teclado do Flipper, com o cabeçalho "Aparelho: modelo + versão" nos modos anteriores e "Alvo: rótulo curto" no modo Identificar. Até 31 caracteres; se ficar vazio, vale `aparelho`. Não use nome de pessoa, número de telefone nem número de série: o rótulo vai para o relatório e para o nome do arquivo.
 4. **Instrução**, uma tela por estado ("Estado 1 de 3"), nesta ordem:
 
    | Ordem | Estado | Texto da tela | No relatório |
@@ -237,7 +259,29 @@ Abra o app e encoste o aparelho quando a tela pedir. O Flipper conduz. **Back vo
 7. **Detalhe.** `→` e `←` trocam de AID; cima/baixo alternam três páginas. **Dados** mostra SW do SELECT nos três estados, rótulo lido e se o metadado apareceu sem desbloqueio. **GPO** mostra SW por estado, significado geral do SW, se houve AIP/AFL, quantidade de itens do PDOL preenchidos com zero e, quando não houve tentativa, o motivo registrado. **Juízo** explica a observação e informa que nenhuma falha foi confirmada automaticamente. O SW `6986` é exibido como "Comando nao permitido"; a causa concreta permanece incerta.
 8. **Salvo.** "Relatorio salvo" e o caminho no cartão SD, ou "Falha ao salvar. Verifique o cartao SD." `OK` começa um novo ensaio (volta à Abertura).
 
-O relatório só é gravado quando se aperta `OK` na tela de Resultado do modo Leitor ou, nos modos de etiqueta, no resultado do terceiro estado. Sair antes disso descarta a sessão.
+O relatório só é gravado quando se aperta `OK` na tela de Resultado do modo Leitor ou Identificar ou, nos modos de etiqueta, no resultado do terceiro estado. Sair antes disso descarta a sessão.
+
+### Identificar uma tag ou um aparelho
+
+Na Abertura, pressione `←`, confirme a autorização e digite um rótulo. Na tela Identificar NFC, pressione `OK` e encoste **um alvo por vez**. O Flipper vibra quando o scanner do firmware devolve os protocolos que reconheceu. A tela mostra as tecnologias A/B/V/F e a lista de protocolos; use cima/baixo para ver os demais e `OK` para salvar. Se nenhum alvo aparecer, `OK` encerra como `detectou:false`, um resultado inconclusivo. Back cancela sem salvar.
+
+O arquivo recebe o sufixo `-ident.jsonl` e contém a sessão e a linha `identificacao`. Identificar `iso14443_4a` indica que o modo Leitor atual pode testar o catálogo de AIDs desse alvo. Para ISO 14443-B, ISO 15693 ou FeliCa, esta versão registra o protocolo, sem executar um teste de aplicação específico. Em Android e iPhone, o resultado depende do estado da tela e dos serviços NFC ativos; não identifica o modelo nem prova acesso ao aparelho.
+
+No SDK Momentum `d3f89dfe`, a lista filtrada de vários protocolos tem uma cópia de bytes incompleta. Quando o scanner informa mais de um protocolo, a sonda registra só o primeiro e marca `incompleto:true`; a tela mostra **Lista parcial**. Os demais nomes não são usados como evidência até o firmware corrigir essa cópia. [Código do scanner no commit usado](https://github.com/Next-Flip/Momentum-Firmware/blob/d3f89dfe/lib/nfc/nfc_scanner.c).
+
+### Conferência do bloqueio com Android por USB
+
+Com o Android autorizado no ADB, `python3 tools/android_bancada.py status` mostra o estado atual da tela e se o NFC está ligado. Para uma medição da carteira com a tela bloqueada, primeiro bloqueie o aparelho e confira que o comando informa `bloqueado_tela_acesa`. Em outro terminal, inicie o registro enquanto executa o estado correspondente no Flipper:
+
+```sh
+python3 tools/android_bancada.py monitor \
+  --esperado bloqueado_tela_acesa --segundos 30 \
+  --saida engagements/bloqueado-tela-acesa-adb.jsonl
+```
+
+Para o terceiro estado, use `--esperado tela_apagada` e outro nome de arquivo. Se houver mais de um Android em ADB, acrescente `--serial <numero-adb>` **antes** de `monitor`. O arquivo, ignorado pelo Git dentro de `engagements/`, contém modelo, versão do Android, patch, horário UTC e cada amostra; a última linha `resultado_adb` só traz `estado_estavel:true` se **todas** as amostras corresponderem ao estado pedido. O comando sai com código 2 quando há mudança de estado ou leitura inconclusiva. Ele não bloqueia nem desperta o telefone.
+
+Comece o monitor antes de apertar `OK` no Flipper e, ao ouvir a vibração, pressione **Ctrl+C no terminal do monitor** para fechar o arquivo com a avaliação. Só então mude o estado da tela. `--segundos` é o limite máximo caso não haja vibração. No relatório do Flipper, procure `medicao`, `gpo`, `exposto` e `avaliacao` para o mesmo estado. Um `estado_estavel:true` comprova apenas as amostras da tela durante o intervalo; não associa automaticamente uma amostra a um APDU nem confirma pagamento ou falha de autenticação. Guarde os dois arquivos juntos e anote qualquer interação na tela.
 
 ### Ensaio de etiqueta NDEF
 
@@ -269,7 +313,10 @@ Uma resposta inválida não conta como resposta no resumo nem no nível de aten�
 
 | Tela | OK | Cima / Baixo | Direita / Esquerda | Back |
 |---|---|---|---|---|
-| Abertura | modo Leitor | cima: Ajuda; baixo: Etiqueta URI | direita: Etiqueta imagem | sai do app |
+| Abertura | modo Leitor | cima: Ajuda; baixo: Etiqueta URI | direita: Etiqueta imagem; esquerda: Identificar | sai do app |
+| Identificar NFC | iniciar scanner | | | Consentimento |
+| Buscando protocolos | encerrar sem alvo | | | Identificar NFC |
+| Protocolos vistos | salvar relatório | rolar lista | | Identificar NFC |
 | Ajuda | | rola o texto | | Abertura |
 | Consentimento | segurar 2 s: avança | | | Abertura |
 | Rótulo | teclado do Flipper | | | Consentimento |
@@ -296,6 +343,7 @@ Além disso, do SELECT de **cada** AID do catálogo o aplicativo lê o FCI (rót
 ├── ndef-uri.txt                          URI de teste do modo Etiqueta URI (lido ao abrir o app)
 └── relatorios/
     ├── <data>-<rótulo>.jsonl             sessão do modo Leitor
+    ├── <data>-<rótulo>-ident.jsonl       identificação de protocolos
     ├── <data>-<rótulo>-ndef.jsonl        ensaio de Etiqueta URI
     └── <data>-<rótulo>-ndef-img.jsonl    ensaio de Etiqueta imagem
 ```
@@ -313,13 +361,15 @@ O rótulo original, com espaços e barras, vai escapado dentro do relatório. Du
 
 ## 7. Formato do relatório
 
-Arquivo JSONL: uma linha JSON por evento, cada uma terminada em `\n`. As linhas são montadas pelas funções de `flipper/lib/sonda/relatorio.c` e `exposicao.c`, testadas no computador. O arquivo é escrito de uma vez por `sonda_salvar` (`flipper/sonda_nfc.c`), ao apertar `OK` no Resultado do modo Leitor ou no resultado do terceiro estado dos modos de etiqueta.
+Arquivo JSONL: uma linha JSON por evento, cada uma terminada em `\n`. As linhas são montadas pelas funções de `flipper/lib/sonda/relatorio.c`, `identificacao.c` e `exposicao.c`, testadas no computador. O arquivo é escrito de uma vez por `sonda_salvar` (`flipper/sonda_nfc.c`), ao apertar `OK` no Resultado do modo Leitor ou Identificar, ou no resultado do terceiro estado dos modos de etiqueta.
 
 ### Tipos de linha, na ordem em que aparecem no arquivo
 
 | `ev` | Função | Quantas | Campos, na ordem |
 |---|---|---|---|
 | `sessao` | `sonda_json_sessao` | Uma | `ev`, `rotulo`, `versao`, `confirmou` |
+| `identificacao` | `sonda_json_identificacao` | Uma no modo Identificar | `ev`, `detectou`, `protocolos`, `tecnologias`, `incompleto`, `limite` |
+| `observaveis` | `sonda_json_observaveis` | Uma por ativação ISO 14443-4A válida, por estado e repetição no modo Leitor | `ev`, `estado`, `rep`, `uid`, `atqa`, `sak` |
 | `medicao` | `sonda_json_medicao` | Uma por AID, por repetição, por estado medido | `ev`, `estado`, `rep`, `ativou`, `aid`, `rotulo`, `resultado`, `sw` (opcional) |
 | `diretorio` | `sonda_json_diretorio` | Uma por estado em que o diretório (PPSE) respondeu | `ev`, `estado`, `truncado`, `itens` |
 | `nota` | `sonda_json_nota` | Uma por estado em que o alvo reagiu ao campo sem ativar a camada 4A | `ev`, `estado`, `texto` |
@@ -337,10 +387,12 @@ Estado pulado não gera linhas `medicao` nem `resumo`. A linha `nota` carrega ho
 
 | Campo | Tipo | Conteúdo |
 |---|---|---|
-| `ev` | texto | No modo Leitor: `sessao`, `medicao`, `diretorio`, `nota`, `exposto`, `gpo`, `pdol_item`, `avaliacao`, `resumo`, `atencao`. No modo Etiqueta: `sessao`, `ndef_ensaio` |
+| `ev` | texto | No modo Leitor: `sessao`, `observaveis`, `medicao`, `diretorio`, `nota`, `exposto`, `gpo`, `pdol_item`, `avaliacao`, `resumo`, `atencao`. No modo Etiqueta: `sessao`, `ndef_ensaio`. No modo Identificar: `sessao`, `identificacao` |
 | `estado` | texto | `desbloqueado`, `bloqueado_tela_acesa` ou `tela_apagada` |
 | `rotulo` | texto | Em `sessao`, o rótulo do aparelho. Nas outras, o rótulo do AID; se estiver vazio, sai o AID em hexadecimal no lugar |
-| `versao` | texto | Versão do aplicativo (hoje `0.7.1`, de `SONDA_VERSAO` em `flipper/sonda_nfc_i.h`) |
+| `versao` | texto | Versão do aplicativo (hoje `0.9.0`, de `SONDA_VERSAO` em `flipper/sonda_nfc_i.h`) |
+| `uid`, `atqa`, `sak` | textos | Bytes hexadecimais da ativação ISO 14443-A. São dados brutos e não identificam o modelo do celular |
+| `detectou`, `protocolos`, `tecnologias`, `incompleto` | booleanos e listas | No modo Identificar, resultado do scanner e nomes dos protocolos e tecnologias A/B/V/F reconhecidos; `detectou:false` é inconclusivo; `incompleto:true` indica lista múltipla parcial no SDK usado |
 | `confirmou` | booleano | A confirmação de posse ou autorização. Sempre `true`: não há caminho até o relatório sem passar pela tela de consentimento |
 | `rep` | número | Repetição, de 1 a 3 |
 | `ativou` | booleano | Se o alvo estava ativado nessa repetição. O leitor reativa o alvo entre repetições |
@@ -381,7 +433,8 @@ Estado pulado não gera linhas `medicao` nem `resumo`. A linha `nota` carrega ho
 Exemplos do **formato** de cada linha; os valores são ilustrativos.
 
 ```json
-{"ev":"sessao","rotulo":"Pixel 8 / Android 15","versao":"0.7.1","confirmou":true}
+{"ev":"sessao","rotulo":"Pixel 8 / Android 15","versao":"0.9.0","confirmou":true}
+{"ev":"observaveis","estado":"bloqueado_tela_acesa","rep":2,"uid":"04A1007F","atqa":"4400","sak":"20"}
 {"ev":"medicao","estado":"desbloqueado","rep":1,"ativou":true,"aid":"A000000940BCB000","rotulo":"Pix aprox.","resultado":"respondeu","sw":"9000"}
 {"ev":"medicao","estado":"bloqueado_tela_acesa","rep":3,"ativou":true,"aid":"D2760000850101","rotulo":"NDEF","resultado":"recusou","sw":"6A82"}
 {"ev":"medicao","estado":"tela_apagada","rep":2,"ativou":true,"aid":"A000000940BCB000","rotulo":"Pix aprox.","resultado":"sem_resposta"}
@@ -397,13 +450,13 @@ Exemplos do **formato** de cada linha; os valores são ilustrativos.
 
 - **Texto saneado.** Todo texto de fora (operador, cartão SD, alvo) passa por `sonda_texto_limpo`: só ficam os bytes de `0x20` a `0x7E`; o resto, inclusive acentos e o byte zero, vira `?`. Aspas e barra invertida saem escapadas. Um rótulo vindo do alvo não quebra a linha nem injeta campos.
 - **Linha inteira ou nenhuma.** Se a linha não couber no buffer, ou se um argumento estiver fora do domínio (estado, classe, nível ou repetição inexistente, contador maior que o vetor), a função devolve 0 e não deixa linha pela metade.
-- **Sem conteúdo bruto.** Nenhuma linha carrega os bytes da resposta. Do diretório ficam só `4F` e `50`; do FCI, `50` e `9F12`; do GPO, status, AIP e contagem AFL. A resposta GPO pode conter PAN ou Track 2, mas esses campos não são gravados.
+- **Sem conteúdo bruto das APDUs.** O relatório inclui UID, ATQA e SAK da ativação ISO 14443-A, além de campos selecionados das respostas: do diretório, `4F` e `50`; do FCI, `50` e `9F12`; do GPO, status, AIP e contagem AFL. A resposta GPO pode conter PAN ou Track 2, mas esses campos não são gravados.
 - **Sem veredito.** `medicao`, `resumo`, `diretorio`, `nota` e `exposto` dizem o que o alvo fez ou divulgou. `atencao` diz o grau de atenção pelo estado em que houve resposta, com vocabulário fixo. A linha `avaliacao` informa por que a observação ainda não confirma uma falha.
 
 Para quem for ler os arquivos:
 
 - As linhas não trazem data nem hora; a data da sessão está só no nome do arquivo.
-- Os observáveis de protocolo (UID, ATQA, SAK) ainda não têm linha no relatório.
+- Os observáveis de protocolo (UID, ATQA, SAK) aparecem no modo Leitor quando houve ativação ISO 14443-4A válida. Não aparecem no modo Identificar.
 - A linha `atencao` não diz quais estados foram medidos; cruze com as linhas `resumo`. Estados pulados não contam como resposta.
 - Tamanhos: um diretório cheio com o pior rótulo ocupa menos de 1024 bytes; as outras linhas, menos de 256.
 
@@ -481,11 +534,13 @@ A partir da raiz do projeto, com PlatformIO instalado:
 pio test -e native
 ```
 
-Resultado em 2026-12-01: **41 casos, 41 passando**. A última linha da saída deve ser:
+Resultado em 2026-12-08: **46 casos, 46 passando**. A última linha da saída deve ser:
 
 ```
-================= 41 test cases: 41 succeeded in ... =================
+================= 46 test cases: 46 succeeded in ... =================
 ```
+
+O monitor de estado Android tem quatro testes independentes: `python3 -m unittest discover -s test -p test_android_bancada.py -v`. Eles conferem bloqueio, estados contraditórios, mudança de estado e fechamento do relatório ao pressionar Ctrl+C.
 
 O que cada teste cobre (`test/test_sonda/test_sonda.cpp`):
 
@@ -493,6 +548,10 @@ O que cada teste cobre (`test/test_sonda/test_sonda.cpp`):
 |---|---|---|
 | `test_select_pix` | `comando` | O AID do Pix gera exatamente `00 A4 04 00 08 A0 00 00 09 40 BC B0 00 00` |
 | `test_select_limites` | `comando` | AID de 0, 4, 17 ou mais bytes devolve 0; de 5 e de 16 dá o tamanho certo; destino pequeno ou nulo devolve 0 sem escrever nada |
+| `test_medicao_nova_nao_inventa_respostas` | `relatorio` | Uma medição nova começa inconclusa, sem respostas inventadas nas repetições ainda não executadas |
+| `test_identificacao_protocolos_e_relatorio` | `identificacao` | Deduplica protocolos, registra tecnologia e gera relatório sem alegar vulnerabilidade |
+| `test_identificacao_sem_alvo_e_limites` | `identificacao` | Sem alvo é inconclusivo; rejeita tecnologia inválida e buffer curto |
+| `test_identificacao_tecnologia_de_cada_protocolo` | `identificacao` | Classifica os 15 protocolos, inclusive ST25TB como tecnologia B |
 | `test_permitido_so_select_por_aid` | `comando` | A trava do SELECT aceita apenas a forma exata; o GPO usa uma trava separada |
 | `test_gpo_pdol_e_comando` | `gpo` | Lê `9F38`, preenche o PDOL na ordem exigida e monta GPO vazio quando não há PDOL |
 | `test_gpo_entradas_hostis` | `gpo` | Recusa PDOL malformado, comando truncado e alteração no cabeçalho ou comprimento |
@@ -545,8 +604,8 @@ Se um teste falhar, não ajuste o teste para passar. Os testes de `comando`, `gp
 
 - Use só aparelhos e cartões próprios. Para aparelho de outra pessoa, tenha a autorização dela antes; a confirmação na tela registra a sua responsabilidade, não substitui a autorização.
 - Um alvo por vez, encostado no Flipper. Afaste outros cartões e celulares, inclusive a carteira no bolso.
-- Rode antes os testes no computador (seção 9.1) e confirme os 41 passando.
-- Anote a versão do firmware do Flipper e a do aplicativo (0.7.1). Confira o relógio do Flipper.
+- Rode antes os testes no computador (seção 9.1) e confirme os 42 passando.
+- Anote a versão do firmware do Flipper e a do aplicativo (0.9.0). Confira o relógio do Flipper.
 - Evite pular estados: um estado pulado não gera `medicao` nem `resumo` e não entra no nível de atenção.
 
 **Passo 1: interface, sem alvo**
@@ -635,9 +694,9 @@ Escreva o que foi observado: estado, AID, código de status, número de repetiç
 
 - **"Respondeu" não é "vulnerável".** A sonda não testa a autorização de pagamento, de abertura nem de autenticação.
 - **Só o que está no catálogo.** Uma aplicação cujo AID não esteja entre os embutidos nem no `aids.txt` não aparece, mesmo que exista e responda.
-- **O estado da tela é informado pelo operador.** O Flipper não tem como saber se o celular está bloqueado ou com a tela apagada. Um erro do operador vira um dado errado no relatório, sem aviso.
+- **O estado da tela é informado pelo operador.** O Flipper não tem como saber se o celular está bloqueado ou com a tela apagada. Com Android ligado por USB, `tools/android_bancada.py` registra amostras independentes do estado; ainda é necessário conferir se o intervalo cobriu a medição NFC inteira.
 - **O modelo é o rótulo digitado.** O aplicativo não identifica o aparelho pelo NFC. O UID de um celular costuma ser aleatório e não o identifica.
-- **Só NFC tipo A a 106 kbit/s.** Uma aplicação que só atenda por tipo B ou F não aparece.
+- **O modo Leitor cobre só ISO 14443-4A.** Uma aplicação que só atenda por tipo B ou F não aparece na varredura de AIDs. O modo Identificar pode reconhecer sua tecnologia, mas não testa seus comandos de aplicação.
 - **Resultado negativo pode ser posicionamento.** "Sem resposta" não prova que nada responde.
 - **As 3 repetições acontecem num único encosto.** O leitor reativa o alvo entre elas, mas o aparelho não é reposicionado. Elas separam resposta instável de resposta estável, mas não detectam um encosto ruim desde o início. Para isso, repita a sessão (passo 5).
 - **Respostas de um quadro só.** O encadeamento de blocos do firmware é incompleto. O SELECT e sua resposta cabem num quadro; um diretório maior que isso apareceria incompleto.
@@ -652,7 +711,7 @@ Escreva o que foi observado: estado, AID, código de status, número de repetiç
 Reduções conscientes em relação ao desenho original. Nenhuma afrouxa um limite fixo.
 
 - **Cobertura de bancada estreita.** A sequência de `sonda_scan.c` foi exercitada contra Android; outros modelos, versões de sistema e carteiras ainda não foram medidos, e falta um alvo de resposta conhecida.
-- **Observáveis de protocolo não chegam ao relatório.** UID, ATQA e SAK são lidos e ficam só na memória; o ATS não é lido.
+- **Observáveis limitados ao modo Leitor.** UID, ATQA e SAK são registrados por ativação ISO 14443-4A; o modo Identificar não os captura, e o ATS não é lido.
 - **Sem tempo limite na tela "Medindo".** Depois de 6 segundos ela avisa "Sem ativacao ainda", mas espera o alvo até o Back ou o `OK`.
 - **Lista do diretório só no arquivo**, não na tela.
 - **Sem registro do que apareceu na tela do celular.** O que a carteira mostra ao ser selecionada não é gravado. A linha `nota` já é gravada, mas só para um caso fixo (alvo reagiu ao campo sem ativar a camada 4A), não para anotar a tela do celular.
@@ -668,12 +727,13 @@ Reduções conscientes em relação ao desenho original. Nenhuma afrouxa um limi
 
 | Parte | Conteúdo | Situação |
 |---|---|---|
-| Biblioteca | `flipper/lib/sonda/`: SELECT, GPO, NDEF Type 4A, catálogo, classificação, diretório, FCI, interpretação, relatório, níveis de atenção, texto saneado | Pronta e coberta por 41 testes no computador |
+| Biblioteca | `flipper/lib/sonda/`: identificação, SELECT, GPO, NDEF Type 4A, catálogo, classificação, diretório, FCI, interpretação, relatório, níveis de atenção, texto saneado | Pronta e coberta por 46 testes no computador |
 | Toolchain | `ufbt` com o SDK do Momentum dev (`d3f89dfe`) | Montado |
-| Aplicativo | `application.fam`, telas e fluxo guiado, leitor e emulador NFC, relatório no cartão SD | Versão 0.7.1; compila com `ufbt` (APPCHK Target 7, API 87.1), instala e abre por USB |
+| Aplicativo | `application.fam`, telas e fluxo guiado, identificador, leitor e emulador NFC, relatório no cartão SD | Versão 0.9.0; compila com `ufbt` (APPCHK Target 7, API 87.1), instala e abre por USB |
+| Teste Leitor NFC | `flipper/uid_tester/`, gerador de UIDs e estimador de ritmo | Versão 0.2.1; compila com `ufbt`, instala e abre por USB; ensaio sem leitor conferiu o relatório, ainda falta validação com respostas de uma fechadura de teste |
 | Cobertura de bancada | Leitor, etiqueta URI e etiqueta imagem | Exercitados contra Android; faltam outros modelos, versões de sistema, carteiras e um alvo de resposta conhecida |
 
-Os três modos — Leitor, Etiqueta URI e Etiqueta imagem — estão implementados e compilados, com as travas de SELECT e GPO verificadas por teste. A cobertura de bancada ainda é estreita: cada resultado medido vale só para a combinação de modelo, versão de sistema e carteira usada. A sonda não emite veredito de segurança; ela registra o que o alvo respondeu, com os limites descritos nas seções [2](#2-o-que-mede-e-o-que-não-mede) e [10](#10-limitações-e-pendências).
+Os quatro modos — Identificar, Leitor, Etiqueta URI e Etiqueta imagem — estão implementados e compilados, com as travas de SELECT e GPO verificadas por teste. O modo Identificar ainda não foi exercitado com uma coleção de tags de tecnologias diferentes. A sonda não emite veredito de segurança; ela registra o que o alvo respondeu, com os limites descritos nas seções [2](#2-o-que-mede-e-o-que-não-mede) e [10](#10-limitações-e-pendências).
 
 ### Estrutura de arquivos
 
@@ -682,16 +742,28 @@ sonda-nfc/
 ├── README.md                     este arquivo
 ├── assets/                       as três marcas PNG do modo imagem (flipper-marca-estado-N.png)
 ├── platformio.ini                só [env:native], para os testes
+├── tools/android_bancada.py      amostras do estado do Android via ADB
 ├── tools/padroes.py              C17 para a biblioteca, C++17 para os testes
+├── tools/tests/                 testes do gerador de UIDs e do ritmo
+├── test/test_android_bancada.py testes do monitor ADB
 ├── test/test_sonda/
-│   └── test_sonda.cpp            testes Unity (41 casos)
+│   └── test_sonda.cpp            testes Unity (46 casos)
 └── flipper/
-    ├── application.fam           manifesto do aplicativo (appid sonda_nfc, versão 0.7.1)
+    ├── application.fam           manifesto do aplicativo (appid sonda_nfc, versão 0.9.0)
+    ├── sonda_nfc.png             ícone da Sonda NFC
+    ├── sonda_ident.c             scanner de protocolos NFC
     ├── sonda_nfc.c               telas, fluxo, níveis de atenção, relatório
     ├── sonda_scan.c              leitor NFC; SELECT seguido de GPO para pagamento
     ├── sonda_ndef.c              emulador de etiqueta Type 4A de leitura apenas
     ├── sonda_nfc_i.h             contexto do aplicativo e modelo de dados
-    ├── dist/                     saída do ufbt (sonda_nfc.fap)
+    ├── dist/                     saída local do ufbt (sonda_nfc.fap)
+    ├── uid_tester/               aplicativo Teste Leitor NFC
+    │   ├── application.fam        manifesto (appid uid_tester, versão 0.2.1)
+    │   ├── uid_tester.c          interface, emulação NFC e relatório
+    │   ├── uid_candidates.{h,c}  geração e confirmação de candidatos
+    │   ├── reader_rhythm.{h,c}   estimador do tempo de apresentação
+    │   ├── uid_tester.png        ícone do aplicativo
+    │   └── dist/                 saída local do ufbt (uid_tester.fap)
     └── lib/sonda/
         ├── comando.{h,c}         monta e confere o SELECT
         ├── gpo.{h,c}             PDOL, montagem e conferência do GPO, resumo da resposta
@@ -706,6 +778,38 @@ sonda-nfc/
         └── texto.{h,c}           saneamento para tela e arquivo
 ```
 
-O comportamento documentado aqui é o do código neste repositório; este README é a referência de projeto.
+## Guia do Teste Leitor NFC
 
-Licença prevista: MIT.
+Este segundo app ensaia se **um leitor MIFARE Classic 1K de teste** reage ou concede acesso com base apenas no UID. Ele apresenta UIDs **sintéticos de 4 bytes**, gerados no próprio Flipper em sequência ou por gerador pseudoaleatório. Não lê credenciais salvas, não tenta chaves ou senhas e não emula o conteúdo dos setores MIFARE Classic. Uma ativação NFC ou um bip não confirma abertura: essa observação é marcada pelo operador.
+
+### Instalação e operação
+
+Com `ufbt` configurado para o firmware Momentum conectado:
+
+```sh
+cd flipper/uid_tester
+ufbt
+ufbt launch
+```
+
+O arquivo gerado é `flipper/uid_tester/dist/uid_tester.fap`; no Flipper, abra **Apps → NFC → Teste Leitor NFC**. O app instalado fica em `/ext/apps/NFC/uid_tester.fap`.
+
+1. Na tela inicial, `←`/`→` escolhem **Sequência** ou **Aleatório**; `↑`/`↓` escolhem `Auto`, 250 ms, 500 ms, 1 s ou 2 s. `OK` continua.
+2. Em **Sequência**, escolha o UID inicial: `←`/`→` movem o cursor pelos oito dígitos hexadecimais; `↑`/`↓` alteram o dígito. `OK` inicia. Em **Aleatório**, `OK` na tela inicial já inicia a sessão.
+3. Durante a apresentação, `↓` marca uma reação observada (como um bip), `→` avança imediatamente e `←` ou **Back** pausam. `OK` marca que o operador observou **abertura**.
+4. Após marcar abertura, `←`/`→` escolhem o UID atual ou anterior como hipótese; `OK` o reapresenta sozinho. Na repetição, `OK` registra nova abertura, `→` registra negativa e **Back** cancela essa repetição.
+5. Na pausa, `OK` retoma o mesmo UID; **Back** salva o relatório. Depois de salvar, **Back** sai. A sessão limita-se a **256 tentativas**.
+
+No modo **Auto**, o primeiro UID permanece por 2 s para observar um ciclo lento. Nos seguintes, um estimador usa os tempos até quadros recebidos e intervalos entre desligamentos de campo para escolher um alvo entre **250 ms e 2 s**. Sem amostras NFC úteis, usa 250 ms. As opções fixas mantêm o mesmo intervalo para todos os UIDs. Isso automatiza o **ritmo** do ensaio; não é um modelo de ML que prevê UIDs aceitos.
+
+### Relatório e interpretação
+
+Cada sessão salva um `.txt` em `/ext/apps_data/uid_tester/` no cartão SD. O arquivo registra modo, seed, quantidade de tentativas, tempo final, número de amostras e eventos NFC perdidos. Por tentativa, registra UID apresentado, início, alvos de tempo inicial e final, número de apresentações, duração ativa somada, categorias de eventos, reação marcada e resultados das repetições. Pausar e retomar conta como duas apresentações do mesmo UID.
+
+O relatório é **evidência do ensaio, não veredito automático**. Uma abertura marcada precisa ser repetida com o UID isolado; uma reação não comprova acesso. Sem abertura, não se pode concluir que o leitor é seguro: existem cerca de 4,3 bilhões de UIDs de 4 bytes, e muitos leitores exigem autenticação ou dados além do UID. Sem uma base rotulada com resultados aceito/negado da instalação, o app não treina nem apresenta predição de acesso por ML. A adaptação do tempo com respostas reais ainda depende de um ensaio com leitor autorizado.
+
+## Publicação segura
+
+O `.gitignore` exclui `docs/` por completo, além de artefatos de compilação, relatórios, arquivos `.nfc`, arquivos locais de configuração e materiais em `engagements/`. Isso protege arquivos **não rastreados**; não retira segredos já adicionados ao Git nem apaga histórico remoto. Antes de publicar, confira **os nomes e o conteúdo do que está preparado para commit** com `git diff --cached --name-only` e `git diff --cached`; interrompa a publicação se `docs/` aparecer na lista. Não inclua UIDs reais, chaves de tags, PINs, tokens, relatórios de aparelhos ou identificadores de pessoas. Os UIDs e AIDs constantes em testes de unidade são dados sintéticos ou identificadores públicos de protocolo.
+
+O comportamento documentado aqui é o do código neste repositório. Não há arquivo de licença neste momento.

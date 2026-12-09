@@ -16,13 +16,14 @@
 #include "lib/sonda/resposta.h"
 #include "lib/sonda/gpo.h"
 #include "lib/sonda/interpretacao.h"
+#include "lib/sonda/identificacao.h"
 #include "lib/sonda/ndef_t4.h"
 #include "lib/sonda/ndef_avaliacao.h"
 #include "lib/sonda/relatorio.h"
 #include "lib/sonda/exposicao.h"
 #include "lib/sonda/texto.h"
 
-#define SONDA_VERSAO "0.7.1"
+#define SONDA_VERSAO "0.9.0"
 #define SONDA_ROTULO_ENTRADA 32
 #define SONDA_DIR_SONDA "/ext/apps_data/sonda_nfc"
 
@@ -39,9 +40,17 @@ typedef enum {
     SondaTelaNdefInstrucao,
     SondaTelaNdefAtivo,
     SondaTelaNdefResultado,
+    SondaTelaIdentInstrucao,
+    SondaTelaIdentAtivo,
+    SondaTelaIdentResultado,
 } SondaTela;
 
-typedef enum { SondaModoLeitor, SondaModoEtiquetaNdef, SondaModoEtiquetaImagem } SondaModo;
+typedef enum {
+    SondaModoLeitor,
+    SondaModoEtiquetaNdef,
+    SondaModoEtiquetaImagem,
+    SondaModoIdentificacao,
+} SondaModo;
 
 typedef enum {
     SondaViewCanvas,
@@ -51,10 +60,12 @@ typedef enum {
 typedef enum {
     SondaEvTick = 100, /* do timer: redesenhar e avancar consentimento */
     SondaEvMedicaoFim, /* do worker NFC: a medicao do estado terminou */
+    SondaEvIdentDetectado,
 } SondaEvento;
 
 struct SondaScan;
 struct SondaNdefEmulador;
+struct SondaIdentScanner;
 
 typedef struct {
     Gui* gui;
@@ -76,6 +87,9 @@ typedef struct {
     SondaNdefObservacao ndef_observacao[SondaEstadosN];
     bool ndef_feito[SondaEstadosN];
     struct SondaNdefEmulador* ndef_emulador;
+    SondaIdentificacao identificacao;
+    struct SondaIdentScanner* ident_scanner;
+    uint8_t ident_scroll;
 
     SondaLista catalogo;
     SondaMedicaoEstado med[SondaEstadosN];
@@ -84,12 +98,8 @@ typedef struct {
     SondaFci fci[SondaEstadosN][SONDA_AIDS_MAX]; /* dado exposto no SELECT, por estado/AID */
     SondaGpoResumo gpo[SondaEstadosN][SONDA_AIDS_MAX][SONDA_REPETICOES];
 
-    /* observaveis da ultima ativacao (dado bruto, nunca "modelo") */
-    uint8_t uid[10];
-    uint8_t uid_n;
-    uint8_t atqa[2];
-    uint8_t sak;
-    bool obs_tem;
+    /* observaveis por estado e repeticao (dado bruto, nunca "modelo") */
+    SondaObservaveis obs[SondaEstadosN][SONDA_REPETICOES];
 
     /* consentimento: segurar OK por 2 s */
     uint32_t consent_inicio;
@@ -128,3 +138,5 @@ void sonda_scan_iniciar(SondaApp* app, SondaEstado estado);
 void sonda_scan_parar(SondaApp* app);
 bool sonda_ndef_emular_iniciar(SondaApp* app);
 void sonda_ndef_emular_parar(SondaApp* app);
+bool sonda_ident_iniciar(SondaApp* app);
+void sonda_ident_parar(SondaApp* app);

@@ -1,0 +1,12 @@
+App(
+    appid="uid_tester",
+    name="Teste Leitor NFC",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="uid_tester_app",
+    stack_size=4 * 1024,
+    fap_category="NFC",
+    fap_version="0.2.1",
+    fap_description="Ensaio de leitores MIFARE Classic 1K com tempo adaptativo",
+    fap_icon="uid_tester.png",
+    sources=["uid_tester.c", "uid_candidates.c", "reader_rhythm.c"],
+)

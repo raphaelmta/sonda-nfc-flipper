@@ -11,6 +11,7 @@
 #include "comando.h"
 #include "exposicao.h"
 #include "gpo.h"
+#include "identificacao.h"
 #include "interpretacao.h"
 #include "ndef_t4.h"
 #include "ndef_avaliacao.h"
@@ -1006,6 +1007,90 @@ void test_diretorio_varredura() {
 }
 
 // -------------------------------------------------------------- relatório
+
+void test_identificacao_protocolos_e_relatorio() {
+  SondaIdentificacao id = {};
+  TEST_ASSERT_TRUE(sonda_ident_adicionar(&id, SondaProtoIso14443_4a, SondaTecA));
+  TEST_ASSERT_TRUE(sonda_ident_adicionar(&id, SondaProtoMfClassic, SondaTecA));
+  TEST_ASSERT_TRUE(sonda_ident_adicionar(&id, SondaProtoMfClassic, SondaTecA));
+  TEST_ASSERT_TRUE(id.detectou);
+  TEST_ASSERT_EQUAL_UINT8(2, sonda_ident_contar(&id));
+  TEST_ASSERT_EQUAL_UINT8(SondaTecA, id.tecnologias);
+  char out[512];
+  TEST_ASSERT_GREATER_THAN_UINT(0, sonda_json_identificacao(out, sizeof out, &id));
+  TEST_ASSERT_NOT_NULL(strstr(out, "\"protocolos\":[\"iso14443_4a\",\"mifare_classic\"]"));
+  TEST_ASSERT_NOT_NULL(strstr(out, "\"tecnologias\":[\"A\"]"));
+  TEST_ASSERT_NOT_NULL(strstr(out, "\"detectou\":true"));
+  TEST_ASSERT_NOT_NULL(strstr(out, "\"incompleto\":false"));
+  TEST_ASSERT_NULL(strstr(out, "vulneravel"));
+  TEST_ASSERT_FALSE(sonda_ident_adicionar(&id, SondaProtoN, SondaTecA));
+  TEST_ASSERT_FALSE(sonda_ident_adicionar(&id, static_cast<SondaProtocolo>(-1), SondaTecA));
+  TEST_ASSERT_NULL(sonda_ident_nome(static_cast<SondaProtocolo>(-1)));
+  TEST_ASSERT_EQUAL_UINT8(2, sonda_ident_contar(&id));
+}
+
+void test_observaveis_vinculados_a_tentativa() {
+  SondaObservaveis obs = {};
+  obs.tem = true;
+  obs.uid_n = 4;
+  const uint8_t uid[] = {0x04, 0xA1, 0x00, 0x7F};
+  memcpy(obs.uid, uid, sizeof uid);
+  obs.atqa[0] = 0x44;
+  obs.atqa[1] = 0x00;
+  obs.sak = 0x20;
+  char out[256];
+  TEST_ASSERT_GREATER_THAN_UINT(0, sonda_json_observaveis(out, sizeof out,
+      SondaBloqueadoTelaAcesa, 1, &obs));
+  TEST_ASSERT_EQUAL_STRING("{\"ev\":\"observaveis\",\"estado\":\"bloqueado_tela_acesa\",\"rep\":2,\"uid\":\"04A1007F\",\"atqa\":\"4400\",\"sak\":\"20\"}\n", out);
+  obs.uid_n = 11;
+  TEST_ASSERT_EQUAL_UINT(0, sonda_json_observaveis(out, sizeof out,
+      SondaBloqueadoTelaAcesa, 1, &obs));
+  TEST_ASSERT_EQUAL_STRING("", out);
+}
+
+void test_identificacao_sem_alvo_e_limites() {
+  SondaIdentificacao id = {};
+  char out[256];
+  TEST_ASSERT_GREATER_THAN_UINT(0, sonda_json_identificacao(out, sizeof out, &id));
+  TEST_ASSERT_NOT_NULL(strstr(out, "\"detectou\":false"));
+  TEST_ASSERT_NOT_NULL(strstr(out, "\"protocolos\":[]"));
+  id.incompleto = true;
+  TEST_ASSERT_GREATER_THAN_UINT(0, sonda_json_identificacao(out, sizeof out, &id));
+  TEST_ASSERT_NOT_NULL(strstr(out, "\"incompleto\":true"));
+  TEST_ASSERT_FALSE(sonda_ident_adicionar(&id, SondaProtoFelica, 0x80));
+  TEST_ASSERT_EQUAL_UINT(0, sonda_json_identificacao(out, 10, &id));
+  TEST_ASSERT_EQUAL_STRING("", out);
+  TEST_ASSERT_EQUAL_UINT(0, sonda_json_identificacao(nullptr, sizeof out, &id));
+}
+
+void test_identificacao_tecnologia_de_cada_protocolo() {
+  const uint8_t esperado[SondaProtoN] = {
+      SondaTecA, SondaTecB, SondaTecA, SondaTecB, SondaTecV,
+      SondaTecF, SondaTecA, SondaTecA, SondaTecA, SondaTecA,
+      SondaTecV, SondaTecB, SondaTecA, SondaTecA, SondaTecA,
+  };
+  for (unsigned i = 0; i < SondaProtoN; i++)
+    TEST_ASSERT_EQUAL_UINT8(esperado[i], sonda_ident_tecnologias(static_cast<SondaProtocolo>(i)));
+  TEST_ASSERT_EQUAL_UINT8(0, sonda_ident_tecnologias(SondaProtoN));
+}
+
+void test_medicao_nova_nao_inventa_respostas() {
+  SondaMedicaoEstado m;
+  memset(&m, 0x00, sizeof m);
+  sonda_medicao_iniciar(&m);
+  TEST_ASSERT_FALSE(m.feito);
+  for (size_t i = 0; i < SONDA_AIDS_MAX; i++) {
+    TEST_ASSERT_EQUAL(SondaSemResposta, sonda_resumo(&m, i));
+    for (size_t rep = 0; rep < SONDA_REPETICOES; rep++) {
+      TEST_ASSERT_FALSE(m.ativou[rep]);
+      TEST_ASSERT_EQUAL(SondaSemResposta, m.r[i][rep].classe);
+      TEST_ASSERT_EQUAL_HEX16(0, m.r[i][rep].sw);
+    }
+  }
+  m.r[0][0] = {SondaRespondeu, 0x9000};
+  TEST_ASSERT_EQUAL(SondaRespondeu, sonda_resumo(&m, 0));
+  TEST_ASSERT_EQUAL(SondaSemResposta, sonda_resumo(&m, 1));
+}
 
 static SondaAid faz_aid(const uint8_t* aid, size_t n, const char* rotulo) {
   SondaAid a;
@@ -2095,6 +2180,11 @@ int main() {
   RUN_TEST(test_diretorio_exemplo);
   RUN_TEST(test_diretorio_hostil);
   RUN_TEST(test_diretorio_varredura);
+  RUN_TEST(test_identificacao_protocolos_e_relatorio);
+  RUN_TEST(test_observaveis_vinculados_a_tentativa);
+  RUN_TEST(test_identificacao_sem_alvo_e_limites);
+  RUN_TEST(test_identificacao_tecnologia_de_cada_protocolo);
+  RUN_TEST(test_medicao_nova_nao_inventa_respostas);
   RUN_TEST(test_resumo);
   RUN_TEST(test_nome_arquivo);
   RUN_TEST(test_json);

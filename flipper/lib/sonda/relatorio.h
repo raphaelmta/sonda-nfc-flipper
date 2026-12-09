@@ -19,10 +19,22 @@ typedef enum { SondaDesbloqueado, SondaBloqueadoTelaAcesa, SondaTelaApagada, Son
 #define SONDA_REPETICOES 3
 
 typedef struct {
+    uint8_t uid[10];
+    uint8_t uid_n;
+    uint8_t atqa[2];
+    uint8_t sak;
+    bool tem;
+} SondaObservaveis;
+
+typedef struct {
     bool feito; /* false = estado pulado pelo operador */
     bool ativou[SONDA_REPETICOES];
     SondaResultado r[SONDA_AIDS_MAX][SONDA_REPETICOES];
 } SondaMedicaoEstado;
+
+/* Prepara uma nova medicao. Zero bruto significaria SondaRespondeu; cada
+ * repeticao ainda nao executada precisa comecar como SemResposta. */
+void sonda_medicao_iniciar(SondaMedicaoEstado* m);
 
 /* Resumo de um identificador num estado: Respondeu se respondeu em alguma
  * repetição; senão Recusou se recusou em alguma; senão SemResposta (resposta
@@ -51,6 +63,10 @@ void sonda_nome_arquivo(const char* data_aaaammdd_hhmm, const char* rotulo, char
 
 /* {"ev":"sessao","rotulo":...,"versao":...,"confirmou":true} */
 size_t sonda_json_sessao(char* dst, size_t max, const char* rotulo, const char* versao_app, bool confirmou);
+
+/* Dados brutos da ativacao ISO 14443-A, vinculados ao estado e repeticao. */
+size_t sonda_json_observaveis(char* dst, size_t max, SondaEstado e, uint8_t repeticao,
+                              const SondaObservaveis* obs);
 
 /* {"ev":"medicao","estado":...,"rep":1,"ativou":true,"aid":...,"rotulo":...,
  *  "resultado":...,"sw":"9000"}

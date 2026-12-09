@@ -162,20 +162,20 @@ static SondaResultado sonda_enviar_select(
 
 static void sonda_ler_observaveis(SondaScan* s) {
     SondaApp* app = s->app;
+    SondaObservaveis* obs = &app->obs[s->estado][app->scan_rep];
     const Iso14443_4aData* d = (const Iso14443_4aData*)nfc_poller_get_data(s->poller);
     if(!d) return;
     size_t uid_n = 0;
     const uint8_t* uid = iso14443_4a_get_uid(d, &uid_n);
-    if(uid && uid_n <= sizeof(app->uid)) {
-        memcpy(app->uid, uid, uid_n);
-        app->uid_n = (uint8_t)uid_n;
-    }
+    if(!uid || !uid_n || uid_n > sizeof(obs->uid)) return;
+    memcpy(obs->uid, uid, uid_n);
+    obs->uid_n = (uint8_t)uid_n;
     const Iso14443_3aData* base = iso14443_4a_get_base_data(d);
     if(base) {
-        iso14443_3a_get_atqa(base, app->atqa);
-        app->sak = iso14443_3a_get_sak(base);
+        iso14443_3a_get_atqa(base, obs->atqa);
+        obs->sak = iso14443_3a_get_sak(base);
     }
-    app->obs_tem = true;
+    obs->tem = base != NULL;
 }
 
 /* Uma passada do catalogo por ativacao. Entre as repeticoes devolve
@@ -241,12 +241,12 @@ void sonda_scan_iniciar(SondaApp* app, SondaEstado estado) {
     s->rx = bit_buffer_alloc(264);
 
     /* zera a medicao deste estado */
-    memset(&app->med[estado], 0, sizeof(SondaMedicaoEstado));
-    app->med[estado].feito = true;
+    sonda_medicao_iniciar(&app->med[estado]);
     app->dir_tem[estado] = false;
     memset(&app->dir[estado], 0, sizeof(SondaDiretorio));
     memset(app->fci[estado], 0, sizeof(app->fci[estado]));
     memset(app->gpo[estado], 0, sizeof(app->gpo[estado]));
+    memset(app->obs[estado], 0, sizeof(app->obs[estado]));
 
     app->scan = s;
     app->scan_ativou = false;

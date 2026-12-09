@@ -33,6 +33,7 @@ static const char* AJUDA[] = {
     "e apagada.",
     "v: etiqueta URI.",
     ">: imagem PNG FLIPPER.",
+    "<: identifica protocolos.",
     "O celular le a etiqueta;",
     "anote abertura ou salvo.",
     "",
@@ -162,7 +163,8 @@ static void sonda_redesenhar(SondaApp* app) {
 static void sonda_ir(SondaApp* app, SondaTela t) {
     app->tela = t;
     if(t == SondaTelaRotulo) {
-        text_input_set_header_text(app->texto, "Aparelho: modelo + versao");
+        text_input_set_header_text(app->texto, app->modo == SondaModoIdentificacao ?
+            "Alvo: rotulo curto" : "Aparelho: modelo + versao");
         view_dispatcher_switch_to_view(app->vd, SondaViewTexto);
     } else {
         view_dispatcher_switch_to_view(app->vd, SondaViewCanvas);
@@ -226,7 +228,8 @@ static void sonda_salvar(SondaApp* app) {
 
     storage_common_mkdir(app->storage, SONDA_DIR_SONDA);
     storage_common_mkdir(app->storage, SONDA_DIR_SONDA "/relatorios");
-    const char* sufixo = app->modo == SondaModoEtiquetaImagem ? "-ndef-img" :
+    const char* sufixo = app->modo == SondaModoIdentificacao ? "-ident" :
+        app->modo == SondaModoEtiquetaImagem ? "-ndef-img" :
         app->modo == SondaModoEtiquetaNdef ? "-ndef" : "";
     snprintf(
         app->caminho_salvo, sizeof(app->caminho_salvo), SONDA_DIR_SONDA "/relatorios/%s%s.jsonl",
@@ -237,6 +240,13 @@ static void sonda_salvar(SondaApp* app) {
         char buf[1100];
         sonda_json_sessao(buf, sizeof(buf), app->rotulo, SONDA_VERSAO, true);
         sonda_escrever(f, buf);
+        if(app->modo == SondaModoIdentificacao) {
+            size_t n = sonda_json_identificacao(buf, sizeof(buf), &app->identificacao);
+            app->salvou_ok = n && storage_file_write(f, buf, n) == n;
+            storage_file_close(f);
+            storage_file_free(f);
+            return;
+        }
         if(app->modo != SondaModoLeitor) {
             bool completo = true;
             for(uint8_t e = 0; e < SondaEstadosN; e++) {
@@ -259,6 +269,11 @@ static void sonda_salvar(SondaApp* app) {
         }
         for(uint8_t e = 0; e < SondaEstadosN; e++) {
             if(!app->med[e].feito) continue;
+            for(uint8_t rep = 0; rep < SONDA_REPETICOES; rep++) {
+                if(!app->obs[e][rep].tem) continue;
+                size_t n = sonda_json_observaveis(buf, sizeof(buf), e, rep, &app->obs[e][rep]);
+                if(n) storage_file_write(f, buf, n);
+            }
             for(uint8_t i = 0; i < app->catalogo.n; i++) {
                 for(uint8_t rep = 0; rep < SONDA_REPETICOES; rep++) {
                     sonda_json_medicao(
@@ -335,6 +350,8 @@ static void sonda_salvar(SondaApp* app) {
 }
 
 static void sonda_reset_ensaio(SondaApp* app) {
+    memset(&app->identificacao, 0, sizeof(app->identificacao));
+    app->ident_scroll = 0;
     memset(&app->ndef_tag, 0, sizeof(app->ndef_tag));
     memset(app->ndef_stats, 0, sizeof(app->ndef_stats));
     memset(app->ndef_feito, 0, sizeof(app->ndef_feito));
@@ -349,7 +366,7 @@ static void sonda_reset_ensaio(SondaApp* app) {
         app->estado_detectou[e] = false;
     }
     app->estado_atual = 0;
-    app->obs_tem = false;
+    memset(app->obs, 0, sizeof(app->obs));
 }
 
 /* ---- desenho por tela ---- */
@@ -357,10 +374,55 @@ static void desenha_abertura(Canvas* c) {
     canvas_set_font(c, FontPrimary);
     canvas_draw_str(c, 2, 12, "Sonda NFC");
     canvas_set_font(c, FontSecondary);
-    canvas_draw_str(c, 2, 26, "Vejo o que seu celular");
-    canvas_draw_str(c, 2, 35, "responde por NFC. Voce");
-    canvas_draw_str(c, 2, 44, "nao instala nada nele.");
+    canvas_draw_str(c, 2, 26, "Identifico tags e");
+    canvas_draw_str(c, 2, 35, "aparelhos por NFC.");
+    canvas_draw_str(c, 2, 44, "Use alvos autorizados.");
+    canvas_draw_str(c, 2, 53, "< identificar");
     canvas_draw_str(c, 2, 62, "OK ler v URL > foto");
+}
+
+static void desenha_ident_instrucao(Canvas* c) {
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(c, 2, 12, "Identificar NFC");
+    canvas_set_font(c, FontSecondary);
+    canvas_draw_str(c, 2, 29, "Encoste tag ou aparelho.");
+    canvas_draw_str(c, 2, 40, "Mostra protocolos vistos.");
+    canvas_draw_str(c, 2, 51, "Sem tentativa de senha.");
+    canvas_draw_str(c, 2, 62, "[OK] iniciar");
+}
+
+static void desenha_ident_ativo(Canvas* c, SondaApp* app) {
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(c, 2, 12, "Buscando protocolos");
+    canvas_set_font(c, FontSecondary);
+    canvas_draw_str(c, 2, 32, "Encoste e mantenha...");
+    if(furi_get_tick() - app->medindo_inicio > furi_ms_to_ticks(6000))
+        canvas_draw_str(c, 2, 45, "Nenhum alvo detectado.");
+    canvas_draw_str(c, 2, 62, "OK sem alvo   Back");
+}
+
+static void desenha_ident_resultado(Canvas* c, SondaApp* app) {
+    canvas_set_font(c, FontPrimary);
+    canvas_draw_str(c, 2, 12, app->identificacao.incompleto ? "Lista parcial" :
+        app->identificacao.detectou ? "Protocolos vistos" : "Sem deteccao");
+    canvas_set_font(c, FontSecondary);
+    char linha[32];
+    snprintf(linha, sizeof(linha), "Tecnologia:%s%s%s%s",
+        app->identificacao.tecnologias & SondaTecA ? " A" : "",
+        app->identificacao.tecnologias & SondaTecB ? " B" : "",
+        app->identificacao.tecnologias & SondaTecV ? " V" : "",
+        app->identificacao.tecnologias & SondaTecF ? " F" : "");
+    canvas_draw_str(c, 2, 23, linha);
+    uint8_t vistos = 0;
+    for(uint8_t i = 0; i < SondaProtoN; i++) {
+        if(!(app->identificacao.protocolos & ((uint32_t)1u << i))) continue;
+        if(vistos >= app->ident_scroll && vistos < app->ident_scroll + 3)
+            canvas_draw_str(c, 2, 34 + (vistos - app->ident_scroll) * 9,
+                sonda_ident_nome((SondaProtocolo)i));
+        vistos++;
+    }
+    if(!vistos) canvas_draw_str(c, 2, 37, "Resultado inconclusivo.");
+    canvas_draw_str(c, 2, 62, "^v lista   OK salva");
 }
 
 static void desenha_ndef_instrucao(Canvas* c, SondaApp* app) {
@@ -420,7 +482,7 @@ static void desenha_consentimento(Canvas* c, SondaApp* app) {
     canvas_set_font(c, FontPrimary);
     canvas_draw_str(c, 2, 12, "Confirmar");
     canvas_set_font(c, FontSecondary);
-    canvas_draw_str(c, 2, 24, "Este aparelho e meu ou");
+    canvas_draw_str(c, 2, 24, "Este alvo e meu ou");
     canvas_draw_str(c, 2, 33, "tenho permissao para");
     canvas_draw_str(c, 2, 42, "testa-lo. Segure OK 2s.");
     canvas_draw_frame(c, 2, 50, 124, 10);
@@ -659,6 +721,9 @@ static void sonda_draw_cb(Canvas* c, void* model) {
     case SondaTelaNdefInstrucao: desenha_ndef_instrucao(c, app); break;
     case SondaTelaNdefAtivo: desenha_ndef_ativo(c, app); break;
     case SondaTelaNdefResultado: desenha_ndef_resultado(c, app); break;
+    case SondaTelaIdentInstrucao: desenha_ident_instrucao(c); break;
+    case SondaTelaIdentAtivo: desenha_ident_ativo(c, app); break;
+    case SondaTelaIdentResultado: desenha_ident_resultado(c, app); break;
     default: break;
     }
 }
@@ -704,6 +769,11 @@ static bool sonda_input_cb(InputEvent* event, void* ctx) {
 
     switch(app->tela) {
     case SondaTelaAbertura:
+        if(event->type == InputTypeShort && event->key == InputKeyLeft) {
+            app->modo = SondaModoIdentificacao;
+            sonda_ir(app, SondaTelaConsentimento);
+            return true;
+        }
         if(event->type == InputTypeShort && event->key == InputKeyOk) {
             app->modo = SondaModoLeitor;
             sonda_ir(app, SondaTelaConsentimento);
@@ -883,6 +953,44 @@ static bool sonda_input_cb(InputEvent* event, void* ctx) {
             return true;
         }
         break;
+    case SondaTelaIdentInstrucao:
+        if(event->type == InputTypeShort && event->key == InputKeyOk) {
+            if(sonda_ident_iniciar(app)) {
+                app->medindo_inicio = furi_get_tick();
+                notification_message(app->notif, &sequence_set_green_255);
+                furi_timer_start(app->timer, furi_ms_to_ticks(120));
+                sonda_ir(app, SondaTelaIdentAtivo);
+            }
+            return true;
+        }
+        break;
+    case SondaTelaIdentAtivo:
+        if(event->type == InputTypeShort && event->key == InputKeyOk) {
+            sonda_ident_parar(app);
+            furi_timer_stop(app->timer);
+            notification_message(app->notif, &sequence_reset_green);
+            sonda_ir(app, SondaTelaIdentResultado);
+            return true;
+        }
+        break;
+    case SondaTelaIdentResultado:
+        if(event->type == InputTypeShort && event->key == InputKeyDown) {
+            uint8_t n = sonda_ident_contar(&app->identificacao);
+            if(app->ident_scroll + 3 < n) app->ident_scroll++;
+            sonda_redesenhar(app);
+            return true;
+        }
+        if(event->type == InputTypeShort && event->key == InputKeyUp) {
+            if(app->ident_scroll) app->ident_scroll--;
+            sonda_redesenhar(app);
+            return true;
+        }
+        if(event->type == InputTypeShort && event->key == InputKeyOk) {
+            sonda_salvar(app);
+            sonda_ir(app, SondaTelaSalvo);
+            return true;
+        }
+        break;
     default:
         break;
     }
@@ -900,7 +1008,7 @@ static bool sonda_custom_cb(void* ctx, uint32_t ev) {
             } else {
                 sonda_redesenhar(app);
             }
-        } else if(app->tela == SondaTelaMedindo) {
+        } else if(app->tela == SondaTelaMedindo || app->tela == SondaTelaIdentAtivo) {
             sonda_redesenhar(app);
         }
         return true;
@@ -911,6 +1019,16 @@ static bool sonda_custom_cb(void* ctx, uint32_t ev) {
         notification_message(app->notif, &sequence_reset_green);
         notification_message(app->notif, &sequence_double_vibro);
         sonda_proximo_estado(app);
+        return true;
+    }
+    if(ev == SondaEvIdentDetectado) {
+        if(app->tela != SondaTelaIdentAtivo) return true;
+        sonda_ident_parar(app);
+        furi_timer_stop(app->timer);
+        notification_message(app->notif, &sequence_reset_green);
+        notification_message(app->notif, &sequence_double_vibro);
+        app->ident_scroll = 0;
+        sonda_ir(app, SondaTelaIdentResultado);
         return true;
     }
     return false;
@@ -972,6 +1090,18 @@ static bool sonda_nav_cb(void* ctx) {
     case SondaTelaNdefResultado:
         sonda_ir(app, SondaTelaNdefInstrucao);
         return true;
+    case SondaTelaIdentInstrucao:
+        sonda_ir(app, SondaTelaConsentimento);
+        return true;
+    case SondaTelaIdentAtivo:
+        sonda_ident_parar(app);
+        furi_timer_stop(app->timer);
+        notification_message(app->notif, &sequence_reset_green);
+        sonda_ir(app, SondaTelaIdentInstrucao);
+        return true;
+    case SondaTelaIdentResultado:
+        sonda_ir(app, SondaTelaIdentInstrucao);
+        return true;
     }
     return false;
 }
@@ -980,7 +1110,8 @@ static void sonda_rotulo_ok(void* ctx) {
     SondaApp* app = ctx;
     if(app->rotulo[0] == 0) snprintf(app->rotulo, sizeof(app->rotulo), "aparelho");
     sonda_reset_ensaio(app);
-    sonda_ir(app, app->modo == SondaModoLeitor ? SondaTelaInstrucao : SondaTelaNdefInstrucao);
+    sonda_ir(app, app->modo == SondaModoLeitor ? SondaTelaInstrucao :
+        app->modo == SondaModoIdentificacao ? SondaTelaIdentInstrucao : SondaTelaNdefInstrucao);
 }
 
 static void sonda_timer_cb(void* ctx) {
@@ -1054,6 +1185,7 @@ static SondaApp* sonda_app_alloc(void) {
 
 static void sonda_app_free(SondaApp* app) {
     if(app->scan) sonda_scan_parar(app);
+    if(app->ident_scanner) sonda_ident_parar(app);
     if(app->ndef_emulador) sonda_ndef_emular_parar(app);
     furi_timer_stop(app->timer);
     furi_timer_free(app->timer);

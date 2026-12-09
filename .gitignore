@@ -1,11 +1,29 @@
 .pio/
+__pycache__/
 
 # Artefatos de build do ufbt (Flipper)
 flipper/dist/
 flipper/.vscode/
 flipper/.gitignore
+flipper/uid_tester/dist/
+flipper/uid_tester/.vscode/
 relatorios/
 # Contratos e evidências de aparelhos pessoais ficam apenas nesta máquina
 engagements/
-# Documentos de terceiros ficam só na máquina
+
+# Documentação de trabalho fica só nesta máquina
+docs/
+
+# Dados de bancada e credenciais locais
+*.nfc
+*.jsonl
+*.log
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+**/aids.txt
+**/ndef-uri.txt
 
