@@ -812,4 +812,8 @@ O relatório é **evidência do ensaio, não veredito automático**. Uma abertur
 
 O `.gitignore` exclui `docs/` por completo, além de artefatos de compilação, relatórios, arquivos `.nfc`, arquivos locais de configuração e materiais em `engagements/`. Isso protege arquivos **não rastreados**; não retira segredos já adicionados ao Git nem apaga histórico remoto. Antes de publicar, confira **os nomes e o conteúdo do que está preparado para commit** com `git diff --cached --name-only` e `git diff --cached`; interrompa a publicação se `docs/` aparecer na lista. Não inclua UIDs reais, chaves de tags, PINs, tokens, relatórios de aparelhos ou identificadores de pessoas. Os UIDs e AIDs constantes em testes de unidade são dados sintéticos ou identificadores públicos de protocolo.
 
-O comportamento documentado aqui é o do código neste repositório. Não há arquivo de licença neste momento.
+O comportamento documentado aqui é o do código neste repositório.
+
+## Licença
+
+MIT. O texto completo está em [LICENSE](LICENSE).
